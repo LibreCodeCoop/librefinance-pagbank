@@ -147,13 +147,13 @@ final class PagBankCharges implements ChargeProviderInterface {
             $seconds, $request->description, $request->payer, $request->issuedOn);
     }
 
+    /**
+     * The Orders API searches orders only by charge_id (a reference_id query is a 400),
+     * so a boleto whose create answer was lost cannot be looked up. Answering "not found"
+     * makes the core send the create again, and the same x-idempotency-key (the charge id)
+     * makes PagBank answer with the order it already created instead of a second one.
+     */
     private function recoverBoleto(PagBankClient $client, ChargeRequest $request): ?ProviderCharge {
-        foreach ($client->ordersByReference($request->chargeId) as $order) {
-            $charge = OrdersMapper::chargeOfOrder($order, $request);
-            if ($charge !== null) {
-                return OrdersMapper::chargeFrom($charge, $request);
-            }
-        }
         return null;
     }
 
