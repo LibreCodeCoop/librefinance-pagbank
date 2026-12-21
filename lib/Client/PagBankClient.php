@@ -33,6 +33,8 @@ class PagBankClient implements BacenPixApi {
     public const TRANSFER_SCOPES = 'transfer.create transfer.read';
     public const PAGE_SIZE = 1000;
     public const MAX_PAGES = 50;
+    /** GET /charges answers 406 to a bare application/json: it serves only its vendor media type. */
+    public const ACCEPT = 'application/json, application/vnd.pagseguro.api.v1+json';
     public const EDI_KINDS = ['transactional', 'financial', 'cashouts', 'balances'];
 
     private readonly BearerTokens $pixTokens;
@@ -143,16 +145,6 @@ class PagBankClient implements BacenPixApi {
 
     public function orderCreate(array $body, string $idempotencyKey): array {
         return $this->orders('POST', '/orders', $body, ['x-idempotency-key: ' . $idempotencyKey]);
-    }
-
-    /** @return list<array> orders created with this reference_id (newest list the bank gives) */
-    public function ordersByReference(string $referenceId): array {
-        $answer = $this->orders('GET', '/orders?' . http_build_query(['reference_id' => $referenceId]));
-        $orders = array_is_list($answer) ? $answer : ($answer['orders'] ?? [$answer]);
-        if (!is_array($orders) || !array_is_list($orders)) {
-            throw new RuntimeException('bank_api_response_invalid');
-        }
-        return array_values(array_filter($orders, static fn (mixed $o): bool => is_array($o) && $o !== []));
     }
 
     public function charge(string $chargeId): array {
@@ -284,7 +276,7 @@ class PagBankClient implements BacenPixApi {
 
     /** @return list<string> */
     private static function headers(string $token, ?array $body): array {
-        $headers = ['Authorization: Bearer ' . $token, 'Accept: application/json'];
+        $headers = ['Authorization: Bearer ' . $token, 'Accept: ' . self::ACCEPT];
         if ($body !== null) {
             $headers[] = 'Content-Type: application/json';
         }

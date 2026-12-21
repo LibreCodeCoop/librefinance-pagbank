@@ -91,20 +91,30 @@ final class ChargesTest extends TestCase {
         self::charges($bank)->createCharge(FakeBank::context(), self::request());
     }
 
-    public function testLostAnswerIsUnconfirmedAndFoundAgainByReference(): void {
-        $bank = (new FakeBank())->on('POST', '#/orders$#', new HttpResponse(0))
-            ->on('GET', '#/orders\?reference_id=' . self::TXID . '$#', ['orders' => [['id' => 'ORDE_1', 'reference_id' => self::TXID,
-                'charges' => [self::boletoCharge('PAID', ['paid_at' => '2026-12-04T10:00:00.000-03:00'])]]]]);
+    public function testLostAnswerIsUnconfirmedAndResentWithTheSameIdempotencyKey(): void {
+        $lost = (new FakeBank())->on('POST', '#/orders$#', new HttpResponse(0));
         try {
-            self::charges($bank)->createCharge(FakeBank::context(), self::request());
+            self::charges($lost)->createCharge(FakeBank::context(), self::request());
             $this->fail('expected unconfirmed');
         } catch (DomainException $e) {
             $this->assertSame('charge_unconfirmed', $e->getMessage());
         }
-        $found = self::charges($bank)->charge(FakeBank::context(), self::request(), null);
-        $this->assertSame(ProviderCharge::PAID, $found->status);
-        $this->assertSame(34343, $found->paidCents);
-        $this->assertSame(strtotime('2026-12-04T13:00:00Z'), $found->paidAt);
+        // No search by reference exists: the charge reads as not found, without a call.
+        $calls = count($lost->calls());
+        $this->assertNull(self::charges($lost)->charge(FakeBank::context(), self::request(), null));
+        $this->assertCount($calls, $lost->calls());
+        // The core sends again; PagBank answers the same order for the same key.
+        $bank = (new FakeBank())->on('POST', '#/orders$#', ['id' => 'ORDE_1', 'reference_id' => self::TXID,
+            'charges' => [self::boletoCharge('WAITING')]]);
+        self::charges($bank)->createCharge(FakeBank::context(), self::request());
+        $this->assertContains('x-idempotency-key: ' . self::TXID, $lost->calls()[0]->headers);
+        $this->assertContains('x-idempotency-key: ' . self::TXID, $bank->calls()[0]->headers);
+    }
+
+    public function testOrdersRequestsAcceptThePagBankMediaType(): void {
+        $bank = (new FakeBank())->on('GET', '#/charges/CHAR_1$#', self::boletoCharge('WAITING'));
+        self::charges($bank)->charge(FakeBank::context(), self::request(), 'CHAR_1');
+        $this->assertContains('Accept: application/json, application/vnd.pagseguro.api.v1+json', $bank->calls()[0]->headers);
     }
 
     public function testRefusedOrderIsRejected(): void {
