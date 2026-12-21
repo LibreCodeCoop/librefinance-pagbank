@@ -57,6 +57,11 @@ final class PagBankCredentials {
         return new self(PagBankEnvironment::named($values['environment'] ?? 'production'), $dir, $values);
     }
 
+    /** Changes whenever a credential value changes; never reveals one. */
+    public function fingerprint(): string {
+        return hash('sha256', $this->dir . "\0" . json_encode($this->values));
+    }
+
     public function has(string ...$names): bool {
         foreach ($names as $name) {
             if (!isset($this->values[$name])) {

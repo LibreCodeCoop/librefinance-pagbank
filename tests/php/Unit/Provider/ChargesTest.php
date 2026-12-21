@@ -113,6 +113,12 @@ final class ChargesTest extends TestCase {
         self::charges($bank)->createCharge(FakeBank::context(), self::request());
     }
 
+    public function testConflictMeansItMayExistSoItIsReadBack(): void {
+        $bank = (new FakeBank())->on('POST', '#/orders$#', new HttpResponse(409));
+        $this->expectExceptionMessage('charge_unconfirmed');
+        self::charges($bank)->createCharge(FakeBank::context(), self::request());
+    }
+
     public function testCancelBoletoByItsCharge(): void {
         $bank = (new FakeBank())->on('POST', '#/charges/CHAR_60269EC9-9723-444D-AA49-C42813AF9613/cancel$#',
             self::boletoCharge('CANCELED'));

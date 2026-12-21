@@ -70,6 +70,10 @@ final class Webhook extends Command {
         $url = $this->generator->linkToRouteAbsolute(Application::APP_ID . '.webhook.receive', ['token' => $token]);
         $this->urls->save($space, $connection, $context->bankAccountId, $token, $url);
         $output->writeln('issued');
+        if (!$input->getOption('register-pix')) {
+            // A rotated URL revokes the old one: a Pix webhook registered before keeps calling it until re-registered.
+            $output->writeln('note: run again with --register-pix if a Pix webhook was registered before');
+        }
         if ($input->getOption('register-pix')) {
             $client = PagBankProvider::resolver()($context);
             if (!$client->credentials()->pixChargesEnabled()) {
