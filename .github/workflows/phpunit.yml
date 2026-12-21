@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+name: PHPUnit
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phpunit-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # Core ref with the bank connector kit (lib/Domain/Banking/Connector).
+  CORE_REF: main
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ['8.3', '8.5']
+    name: unit (PHP ${{ matrix.php }})
+    steps:
+      - name: Checkout app
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: app
+
+      - name: Checkout LibreFinance core
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: LibreCodeCoop/librefinance
+          ref: ${{ env.CORE_REF }}
+          path: librefinance
+          sparse-checkout: lib/Domain
+
+      - name: Set up php ${{ matrix.php }}
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: curl, mbstring
+          coverage: none
+          ini-file: development
+
+      - name: Install dependencies
+        working-directory: app
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Unit tests
+        working-directory: app
+        env:
+          LIBREFINANCE_CORE_DIR: ${{ github.workspace }}/librefinance
+        run: composer run test:unit
