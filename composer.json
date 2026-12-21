@@ -1,0 +1,26 @@
+{
+  "name": "librecodecoop/librefinance-pagbank",
+  "description": "Optional PagBank connector for LibreFinance.",
+  "type": "project",
+  "license": "AGPL-3.0-or-later",
+  "require": {
+    "php": ">=8.3 <8.6"
+  },
+  "require-dev": {
+    "phpunit/phpunit": "^12"
+  },
+  "autoload": {
+    "psr-4": {
+      "OCA\\LibreFinancePagBank\\": "lib/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "OCA\\LibreFinancePagBank\\Tests\\": "tests/php/"
+    }
+  },
+  "scripts": {
+    "lint": "find appinfo lib -type f -name '*.php' -print0 | xargs -0 -r -n 1 php -l",
+    "test:unit": "phpunit -c tests/phpunit.xml"
+  }
+}
