@@ -23,7 +23,7 @@ use Throwable;
 /**
  * PagBank has no real-time balance API for this account type: the newest
  * balance is the EDI closing balance (event 08) of yesterday, or of the day
- * before while yesterday is still being processed. asOf says which moment it is,
+ * before while yesterday is not yet VALIDADO. asOf says which moment it is,
  * so the core compares it with the ledger at that moment, not now.
  */
 final class PagBankBalance implements BalanceProviderInterface {
@@ -51,7 +51,8 @@ final class PagBankBalance implements BalanceProviderInterface {
             $today = (new DateTimeImmutable('@' . $this->now()))->setTimezone($tz)->setTime(0, 0);
             for ($back = 1; $back <= self::LOOKBACK_DAYS; $back++) {
                 $day = $today->modify('-' . $back . ' day')->format('Y-m-d');
-                $closing = EdiMapper::closingBalance($client->ediDay('balances', $day)['lines'], $establishment);
+                $extract = $client->ediDay('balances', $day);
+                $closing = $extract['validated'] ? EdiMapper::closingBalance($extract['lines'], $establishment) : null;
                 if ($closing !== null) {
                     return new ProviderBalance($closing['cents'], self::endOfDay($closing['date']));
                 }

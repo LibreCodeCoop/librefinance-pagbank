@@ -22,9 +22,9 @@ use Throwable;
 /**
  * Statement lines from the EDI "financial" extract, one request per day.
  *
- * EDI is D+1: today's lines appear tomorrow, and a day answered with
- * VALIDADO FALSE may still grow. Lines carry stable ids, so reading a day again
- * later only adds what is new (the core deduplicates by external id).
+ * EDI is D+1: today is never read, and a day not yet VALIDADO fails the read
+ * (sync_provider_unavailable) so the core tries again instead of moving on.
+ * Lines carry stable ids, so reading a day again only adds what is new.
  */
 final class PagBankStatements implements StatementSourceInterface {
     public const MAX_DAYS = 35;
@@ -50,7 +50,13 @@ final class PagBankStatements implements StatementSourceInterface {
             $days = self::days($from, $through, $this->today());
             $entries = [];
             foreach ($days as $day) {
-                foreach ($client->ediDay('financial', $day)['lines'] as $line) {
+                $extract = $client->ediDay('financial', $day);
+                if (!$extract['validated']) {
+                    // Not complete yet at PagBank: fail the window so the core reads it again later,
+                    // instead of advancing past a day that may still grow.
+                    throw new DomainException('sync_provider_unavailable');
+                }
+                foreach ($extract['lines'] as $line) {
                     $entry = EdiMapper::entry($line, $establishment);
                     if ($entry === null) {
                         continue;
@@ -71,7 +77,7 @@ final class PagBankStatements implements StatementSourceInterface {
 
     /**
      * Days of the core window [from, through) (UTC midnights, through exclusive),
-     * without days after today in Brasília, which EDI cannot have yet.
+     * up to yesterday in Brasília: EDI publishes a day only on the next one.
      *
      * @return list<string>
      */
@@ -87,7 +93,7 @@ final class PagBankStatements implements StatementSourceInterface {
         }
         $days = [];
         for (; $day < $end; $day = $day->modify('+1 day')) {
-            if ($day->format('Y-m-d') <= $today) {
+            if ($day->format('Y-m-d') < $today) {
                 $days[] = $day->format('Y-m-d');
             }
         }

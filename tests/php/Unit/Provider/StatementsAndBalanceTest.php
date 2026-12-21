@@ -70,7 +70,7 @@ final class StatementsAndBalanceTest extends TestCase {
 
     public function testDaysFollowTheCoreWindowAndStopAtToday(): void {
         $utc = new \DateTimeZone('UTC');
-        $this->assertSame(['2026-12-01', '2026-12-02', '2026-12-03'], PagBankStatements::days(
+        $this->assertSame(['2026-12-01', '2026-12-02'], PagBankStatements::days(
             new DateTimeImmutable('2026-12-01', $utc), new DateTimeImmutable('2026-12-06', $utc), '2026-12-03'));
         $this->expectExceptionMessage('sync_window_incomplete');
         PagBankStatements::days(new DateTimeImmutable('2026-12-01 10:00', $utc), new DateTimeImmutable('2026-12-02', $utc), '2026-12-03');
@@ -84,6 +84,23 @@ final class StatementsAndBalanceTest extends TestCase {
         $entries = $statements->fetch(FakeBank::context(), new DateTimeImmutable('2026-12-01', new \DateTimeZone('UTC')),
             new DateTimeImmutable('2026-12-03', new \DateTimeZone('UTC')));
         $this->assertSame([1000, -100], array_map(static fn ($e): int => $e->amountMinor, $entries));
+    }
+
+    public function testDayNotYetValidatedFailsTheWindow(): void {
+        $bank = (new FakeBank())->on('GET', '#/financial/2026-12-02\?#', new HttpResponse(200,
+            json_encode(['detalhes' => [self::line(1, 10, 'A1', '2026-12-02')]]), ['validado' => 'FALSE']));
+        $this->expectExceptionMessage('sync_provider_unavailable');
+        (new PagBankStatements($bank->resolver(), static fn (): int => self::NOW))->fetch(FakeBank::context(),
+            new DateTimeImmutable('2026-12-02', new \DateTimeZone('UTC')), new DateTimeImmutable('2026-12-03', new \DateTimeZone('UTC')));
+    }
+
+    public function testEmptyDayCountsOnlyWhenValidated(): void {
+        $window = [new DateTimeImmutable('2026-12-01', new \DateTimeZone('UTC')), new DateTimeImmutable('2026-12-02', new \DateTimeZone('UTC'))];
+        $ok = (new FakeBank())->on('GET', '#/financial/#', new HttpResponse(404, '', ['validado' => 'TRUE']));
+        $this->assertSame([], (new PagBankStatements($ok->resolver(), static fn (): int => self::NOW))->fetch(FakeBank::context(), ...$window));
+        $unknown = (new FakeBank())->on('GET', '#/financial/#', new HttpResponse(404));
+        $this->expectExceptionMessage('sync_provider_unavailable');
+        (new PagBankStatements($unknown->resolver(), static fn (): int => self::NOW))->fetch(FakeBank::context(), ...$window);
     }
 
     public function testFetchFailuresAreClosedCoreCodes(): void {
@@ -122,7 +139,9 @@ final class StatementsAndBalanceTest extends TestCase {
 
     public function testBalanceIsYesterdaysClosingOrTheDayBefore(): void {
         $bank = (new FakeBank())
-            ->on('GET', '#/balances/2026-12-02\?#', new HttpResponse(404))
+            ->on('GET', '#/balances/2026-12-02\?#', new HttpResponse(200, json_encode(['detalhes' => [
+                ['estabelecimento' => FakeBank::ESTABLISHMENT, 'tipo_evento' => '8', 'data_movimentacao' => '2026-12-02', 'valor_saldo' => 9],
+            ]]), ['validado' => 'FALSE']))
             ->on('GET', '#/balances/2026-12-01\?#', ['detalhes' => [
                 ['estabelecimento' => FakeBank::ESTABLISHMENT, 'tipo_evento' => '7', 'data_movimentacao' => '2026-12-01', 'valor_saldo' => 1],
                 ['estabelecimento' => FakeBank::ESTABLISHMENT, 'tipo_evento' => '8', 'data_movimentacao' => '2026-12-01', 'valor_saldo' => 1234.5],

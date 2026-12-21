@@ -52,7 +52,9 @@ final class FakeBank {
             if ($answer instanceof \Closure) {
                 return $answer($request);
             }
-            return new HttpResponse(200, json_encode($answer, JSON_UNESCAPED_SLASHES));
+            // EDI answers of finished days carry VALIDADO TRUE unless a test scripts otherwise.
+            return new HttpResponse(200, json_encode($answer, JSON_UNESCAPED_SLASHES),
+                str_contains($request->url, '/movement/') ? ['validado' => 'TRUE'] : []);
         }
         if (preg_match('#/(pix/oauth2|oauth2/token)$#', $request->url)) {
             return new HttpResponse(200, json_encode(['access_token' => 'test-token-' . count($this->requests),
