@@ -8,7 +8,6 @@ declare(strict_types=1);
 namespace OCA\LibreFinancePagBank\Provider;
 
 use Closure;
-use DateTimeImmutable;
 use OCA\LibreFinance\Domain\Banking\Connector\ConnectionBinding;
 use OCA\LibreFinance\Domain\Banking\Connector\Http\HttpFailure;
 use OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext;
@@ -33,17 +32,13 @@ use Throwable;
  * already exists, so a retry after a lost answer never pays twice.
  */
 final class PagBankPayments implements OutboundPaymentProviderInterface {
-    public const LOOKBACK_DAYS = 120;
-
     /**
      * @param Closure(BankConnectionContext):PagBankClient $resolver
      * @param Closure(BankConnectionContext):?string $notificationUrl
-     * @param ?Closure():int $clock
      */
     public function __construct(
         private readonly Closure $resolver,
         private readonly Closure $notificationUrl,
-        private readonly ?Closure $clock = null,
     ) {
     }
 
@@ -63,11 +58,22 @@ final class PagBankPayments implements OutboundPaymentProviderInterface {
     }
 
     public function sendPayment(BankConnectionContext $context, OutboundPayment $payment): OutboundPaymentResult {
-        if (!in_array($payment->destination->method, $this->outboundCapabilities($context), true)) {
+        if (!$payment->destination->isPix()) {
             throw new OutboundPaymentException(OutboundPaymentException::PAYMENT_CAPABILITY_UNSUPPORTED);
         }
-        $client = $this->client($context);
-        $body = TransfersMapper::body($payment, (string)($this->notificationUrl)($context));
+        try {
+            $client = $this->client($context);
+            $url = ($this->notificationUrl)($context);
+            $enabled = $client->credentials()->paymentsEnabled();
+        } catch (Throwable) {
+            // Nothing was sent: the same key may be tried again once the connection is readable.
+            throw new OutboundPaymentException(OutboundPaymentException::PAYMENT_NOT_SENT);
+        }
+        if (!$enabled || $url === null) {
+            // Missing credential files or webhook URL is an operator fix, not a refused payment.
+            throw new OutboundPaymentException(OutboundPaymentException::PAYMENT_NOT_SENT);
+        }
+        $body = TransfersMapper::body($payment, $url);
         try {
             $existing = $this->byReference($client, $payment->requestKey);
         } catch (Throwable $e) {
@@ -113,12 +119,19 @@ final class PagBankPayments implements OutboundPaymentProviderInterface {
         }
         try {
             $id = $bankReference === null ? null : TransfersMapper::transferId($bankReference);
-            $result = $id !== null ? TransfersMapper::result($requestKey, $client->transfer($id))
-                : $this->byReference($client, $requestKey);
-        } catch (Throwable $e) {
-            if ($e instanceof HttpFailure && $e->status === 404) {
-                throw new OutboundPaymentException(OutboundPaymentException::PAYMENT_NOT_SENT);
+            $result = null;
+            if ($id !== null) {
+                try {
+                    $result = TransfersMapper::result($requestKey, $client->transfer($id));
+                } catch (HttpFailure $e) {
+                    if ($e->status !== 404) {
+                        throw $e;
+                    }
+                    // The bank gave us this id: a 404 alone never proves "not sent"; ask by our key.
+                }
             }
+            $result ??= $this->byReference($client, $requestKey);
+        } catch (Throwable $e) {
             throw new OutboundPaymentException(self::readCode($e, OutboundPaymentException::PAYMENT_PROVIDER_UNAVAILABLE));
         }
         return $result ?? throw new OutboundPaymentException(OutboundPaymentException::PAYMENT_NOT_SENT);
@@ -128,12 +141,17 @@ final class PagBankPayments implements OutboundPaymentProviderInterface {
         return null;
     }
 
+    /** The transfer with our key, null only when the bank's complete answer has none. */
     private function byReference(PagBankClient $client, string $requestKey): ?OutboundPaymentResult {
-        $now = new DateTimeImmutable('@' . ($this->clock !== null ? (int)($this->clock)() : time()));
-        $found = $client->transfersByReference($requestKey, $now->modify('-' . self::LOOKBACK_DAYS . ' days'), $now->modify('+1 day'));
-        $mine = array_values(array_filter($found, static fn (mixed $t): bool => is_array($t) && ($t['reference_id'] ?? null) === $requestKey));
+        $found = $client->transfersByReference($requestKey);
+        $mine = array_values(array_filter($found['transfers'],
+            static fn (mixed $t): bool => is_array($t) && ($t['reference_id'] ?? null) === $requestKey));
         if (count($mine) > 1) {
             // Two transfers with one key must never be settled automatically.
+            throw new OutboundPaymentException(OutboundPaymentException::PAYMENT_UNKNOWN);
+        }
+        if ($mine === [] && $found['more']) {
+            // A paged answer without ours does not prove it was never sent.
             throw new OutboundPaymentException(OutboundPaymentException::PAYMENT_UNKNOWN);
         }
         return $mine === [] ? null : TransfersMapper::result($requestKey, $mine[0]);

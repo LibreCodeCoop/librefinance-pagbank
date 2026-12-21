@@ -77,7 +77,11 @@ class PagBankClient implements BacenPixApi {
             }
             array_push($items, ...$list);
             $pages = $answer['parametros']['paginacao']['quantidadeDePaginas'] ?? 1;
-            if (!is_int($pages) || $page + 1 >= $pages) {
+            $pages = is_string($pages) && ctype_digit($pages) ? (int)$pages : $pages;
+            if (!is_int($pages)) {
+                throw new RuntimeException('bank_api_response_invalid');
+            }
+            if ($page + 1 >= $pages) {
                 return $items;
             }
         }
@@ -170,19 +174,20 @@ class PagBankClient implements BacenPixApi {
         return $this->transfers('GET', '/transfers/' . rawurlencode($transferId));
     }
 
-    /** @return list<array> */
-    public function transfersByReference(string $referenceId, DateTimeImmutable $since, DateTimeImmutable $until): array {
-        $tz = new DateTimeZone(PagBankEnvironment::TIMEZONE);
-        $answer = $this->transfers('GET', '/transfers?' . http_build_query([
-            'reference_id' => $referenceId,
-            'start_date' => $since->setTimezone($tz)->format('Y-m-d'),
-            'end_date' => $until->setTimezone($tz)->format('Y-m-d'),
-        ]));
+    /**
+     * Transfers PagBank lists for our reference_id. "more" is true when the bank
+     * says there is a next page: then absence cannot be proven from this answer.
+     *
+     * @return array{transfers:list<array>, more:bool}
+     */
+    public function transfersByReference(string $referenceId): array {
+        $answer = $this->transfers('GET', '/transfers?' . http_build_query(['reference_id' => $referenceId]));
         $list = $answer['transfers'] ?? [];
         if (!is_array($list) || !array_is_list($list)) {
             throw new RuntimeException('bank_api_response_invalid');
         }
-        return $list;
+        $next = $answer['_links']['next'] ?? ($answer['links']['next'] ?? null);
+        return ['transfers' => $list, 'more' => $next !== null && $next !== []];
     }
 
     // ---- EDI API (establishment user + token) --------------------------------
@@ -207,7 +212,7 @@ class PagBankClient implements BacenPixApi {
             $response = $this->send(new HttpRequest('GET', $url, [$auth, 'Accept: application/json'], null, null,
                 $env->hosts()));
             if ($response->status === 204 || ($response->status === 404 && $page === 1)) {
-                // No movement that day (to confirm in homologation: EDI may answer 200 with an empty list).
+                // No movement that day, but only a VALIDADO TRUE answer proves it (to confirm in homologation).
                 return ['validated' => strtoupper((string)$response->header('validado')) === 'TRUE', 'lines' => $lines];
             }
             $answer = $response->json();

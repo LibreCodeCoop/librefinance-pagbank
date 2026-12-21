@@ -21,7 +21,6 @@ use PHPUnit\Framework\TestCase;
 
 /** Every bank answer here is scripted: no test can send a real transfer. */
 final class PaymentsTest extends TestCase {
-    private const NOW = 1796310000;
     private const KEY = 'pay01JFTEST0000000001';
     private const TRAN = 'TRAN_8630BB43-1136-431E-A187-D2EA616526BE';
 
@@ -31,7 +30,7 @@ final class PaymentsTest extends TestCase {
     }
 
     private static function payments(FakeBank $bank, ?string $url = 'https://cloud.example.org/hook/x'): PagBankPayments {
-        return new PagBankPayments($bank->resolver(), static fn (): ?string => $url, static fn (): int => self::NOW);
+        return new PagBankPayments($bank->resolver(), static fn (): ?string => $url);
     }
 
     private static function transfer(string $status, array $more = []): array {
@@ -142,6 +141,41 @@ final class PaymentsTest extends TestCase {
     public function testReferenceRoundTrip(): void {
         $this->assertSame(self::TRAN, TransfersMapper::transferId(TransfersMapper::bankReference(self::TRAN)));
         $this->assertNull(TransfersMapper::transferId('E12345678202612031200abcdefghijk'));
+    }
+
+    public function testPagedAnswerWithoutOursIsUnknownSoNothingIsSent(): void {
+        $bank = (new FakeBank())->on('GET', '#/transfers\?#', ['transfers' => [['id' => self::TRAN, 'reference_id' => 'other',
+            'status' => 'SUCCESS']], '_links' => ['next' => ['href' => 'https://secure.sandbox.api.pagseguro.com/transfers?hash=x']]]);
+        try {
+            self::payments($bank)->sendPayment(FakeBank::context(), self::payment());
+            $this->fail('expected unknown');
+        } catch (OutboundPaymentException $e) {
+            $this->assertSame(OutboundPaymentException::PAYMENT_UNKNOWN, $e->getMessage());
+        }
+        $this->assertCount(1, $bank->calls(), 'no POST');
+        $this->expectExceptionMessage(OutboundPaymentException::PAYMENT_UNKNOWN);
+        self::payments($bank)->paymentStatus(FakeBank::context(), self::KEY, null);
+    }
+
+    public function testNotFoundByBankIdAsksByOurKey(): void {
+        $bank = (new FakeBank())->on('GET', '#/transfers/' . self::TRAN . '$#', new HttpResponse(404))
+            ->on('GET', '#/transfers\?#', ['transfers' => [self::transfer('PROCESSING')]]);
+        $result = self::payments($bank)->paymentStatus(FakeBank::context(), self::KEY, 'TRAN8630BB431136431EA187D2EA616526BE');
+        $this->assertSame(OutboundPaymentResult::PROCESSING, $result->status);
+    }
+
+    public function testMissingCredentialsOrWebhookIsNotSentNeverFinal(): void {
+        foreach ([[FakeBank::ALL, null], [['orders-token'], 'https://x.example/h']] as [$files, $url]) {
+            $bank = new FakeBank();
+            $p = new PagBankPayments($bank->resolver($files), static fn (): ?string => $url);
+            try {
+                $p->sendPayment(FakeBank::context(), self::payment());
+                $this->fail('expected not sent');
+            } catch (OutboundPaymentException $e) {
+                $this->assertSame(OutboundPaymentException::PAYMENT_NOT_SENT, $e->getMessage());
+            }
+            $this->assertSame([], $bank->requests);
+        }
     }
 
     public function testNoLookupNoReceipt(): void {

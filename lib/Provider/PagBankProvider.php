@@ -26,6 +26,9 @@ final class PagBankProvider {
     public const NAME = 'PagBank';
     public const PROXY_ENV = 'LIBREFINANCE_PAGBANK_PROXY';
 
+    /** @var array<string,PagBankClient> clients of this process, so OAuth tokens are reused across registrations */
+    private static array $clients = [];
+
     private function __construct() {
     }
 
@@ -40,7 +43,7 @@ final class PagBankProvider {
             pix: new BacenPixProvider(self::ID, $resolver),
             balance: new PagBankBalance($resolver, $clock),
             charges: new PagBankCharges($resolver, $notificationUrl, $clock),
-            payments: new PagBankPayments($resolver, $notificationUrl, $clock));
+            payments: new PagBankPayments($resolver, $notificationUrl));
     }
 
     /**
@@ -51,13 +54,14 @@ final class PagBankProvider {
      * @return Closure(BankConnectionContext):PagBankClient
      */
     public static function resolver(?string $secretsRoot = null): Closure {
-        $clients = [];
         $transport = new CurlTransport(self::PROXY_ENV);
-        return static function (BankConnectionContext $context) use (&$clients, $transport, $secretsRoot): PagBankClient {
-            $key = implode('|', [$context->spaceId, $context->bankAccountId, $context->credentialReference,
+        return static function (BankConnectionContext $context) use ($transport, $secretsRoot): PagBankClient {
+            $key = implode('|', [$secretsRoot ?? '', $context->spaceId, $context->bankAccountId, $context->credentialReference,
                 (string)$context->providerAccountRef]);
-            return $clients[$key] ??= new PagBankClient($context, PagBankCredentials::forContext($context, $secretsRoot),
-                Closure::fromCallable($transport));
+            // Rotated credential files give a new fingerprint, hence a new client and new tokens.
+            $credentials = PagBankCredentials::forContext($context, $secretsRoot);
+            $key .= '|' . $credentials->fingerprint();
+            return self::$clients[$key] ??= new PagBankClient($context, $credentials, Closure::fromCallable($transport));
         };
     }
 }
