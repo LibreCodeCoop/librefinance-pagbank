@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinancePagBank\Listener;
 
 use OCA\LibreFinance\Domain\Banking\Connector\BankConnector;
+use OCA\LibreFinance\Domain\Banking\Providers\BankTimeZoneInterface;
 use OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext;
 use OCA\LibreFinance\Domain\Banking\Providers\RegisterBankProvidersEvent;
 use OCA\LibreFinancePagBank\Provider\PagBankProvider;
@@ -25,9 +26,10 @@ final class BankProviderRegistrationListener implements IEventListener {
         if (!$event instanceof RegisterBankProvidersEvent) {
             return;
         }
-        if (!class_exists(BankConnector::class)) {
+        // The kit with bank calendars (core 0.18.74+): an older core gets no provider, and says so.
+        if (!class_exists(BankConnector::class) || !is_subclass_of(BankConnector::class, BankTimeZoneInterface::class)) {
             // A core without the bank connector kit: register nothing rather than break the event for every bank.
-            $this->logger->error('PagBank connector needs a LibreFinance core with the bank connector kit',
+            $this->logger->error('PagBank connector needs a LibreFinance core with the bank connector kit (0.18.74 or later)',
                 ['app' => PagBankProvider::APP_ID]);
             return;
         }

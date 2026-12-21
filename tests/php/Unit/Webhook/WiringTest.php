@@ -35,6 +35,7 @@ final class WiringTest extends TestCase {
         }
         $this->assertSame('pagbank', $connector->id());
         $this->assertSame('librefinance_pagbank', $connector->appId());
+        $this->assertSame('America/Sao_Paulo', $connector->bankTimeZone());
         $pix = $connector->receivedPix(FakeBank::context(), new DateTimeImmutable('2026-12-03T00:00:00Z'),
             new DateTimeImmutable('2026-12-04T00:00:00Z'));
         $this->assertSame('LF01JFTESTCHARGE0000000001', $pix[0]->txid);

@@ -13,6 +13,7 @@ use OCA\LibreFinance\Domain\Banking\Connector\Http\CurlTransport;
 use OCA\LibreFinance\Domain\Banking\Connector\Pix\BacenPixProvider;
 use OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext;
 use OCA\LibreFinancePagBank\Client\PagBankClient;
+use OCA\LibreFinancePagBank\Client\PagBankEnvironment;
 use OCA\LibreFinancePagBank\Client\PagBankCredentials;
 
 /**
@@ -43,7 +44,8 @@ final class PagBankProvider {
             pix: new BacenPixProvider(self::ID, $resolver),
             balance: new PagBankBalance($resolver, $clock),
             charges: new PagBankCharges($resolver, $notificationUrl, $clock),
-            payments: new PagBankPayments($resolver, $notificationUrl));
+            payments: new PagBankPayments($resolver, $notificationUrl),
+            timeZone: PagBankEnvironment::TIMEZONE);
     }
 
     /**
